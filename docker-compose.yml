@@ -4,24 +4,22 @@ services:
     build: .
     ports: ["3000:3000"]
     environment:
-      DATABASE_URL: postgres://numberlock:numberlock@db:5432/numberlock
+      MONGODB_URI: mongodb://mongo:27017/numberlock?replicaSet=rs0
+      MONGODB_DB: numberlock
       AUTH_SECRET: ${AUTH_SECRET:-development-only-change-me-32-characters}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
     depends_on:
-      db: { condition: service_healthy }
+      mongo: { condition: service_healthy }
     command: ["sh", "-c", "npm run db:migrate && npm start"]
-  db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_USER: numberlock
-      POSTGRES_PASSWORD: numberlock
-      POSTGRES_DB: numberlock
-    volumes: [numberlock_data:/var/lib/postgresql/data]
+  mongo:
+    image: mongo:8
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    volumes: [numberlock_data:/data/db]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U numberlock"]
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'try { rs.status().ok } catch (e) { rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"mongo:27017\"}]}).ok }' | grep 1"]
       interval: 5s
-      timeout: 3s
-      retries: 10
+      timeout: 5s
+      retries: 20
 volumes:
   numberlock_data:

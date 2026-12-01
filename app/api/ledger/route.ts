@@ -1,4 +1,38 @@
 sed: --: No such file or directory
-import { NextResponse } from 'next/server'; import { currentUser } from '@/lib/auth'; import { query,transaction } from '@/lib/db'; import { entrySchema } from '@/lib/schemas';
-export async function GET(request:Request){const user=await currentUser();if(!user)return NextResponse.json({error:'Unauthorized'},{status:401});const url=new URL(request.url),search=url.searchParams.get('q')||'';const [entries,customers,summary]=await Promise.all([query('SELECT l.id,l.type,l.amount,l.note,l.occurred_at,c.name customer_name FROM ledger_entries l LEFT JOIN customers c ON c.id=l.customer_id WHERE l.organization_id=$1 AND ($2=\'\' OR c.name ILIKE $3 OR l.note ILIKE $3) ORDER BY l.occurred_at DESC LIMIT 100',[user.organization_id,search,`%${search}%`]),query('SELECT id,name,phone,balance FROM customers WHERE organization_id=$1 ORDER BY name LIMIT 100',[user.organization_id]),query<{receivables:string;sales:string;payments:string}>("SELECT COALESCE(SUM(CASE WHEN type='sale' THEN amount ELSE 0 END),0) sales,COALESCE(SUM(CASE WHEN type='payment' THEN amount ELSE 0 END),0) payments,COALESCE(SUM(CASE WHEN type='sale' THEN amount WHEN type='payment' THEN -amount ELSE 0 END),0) receivables FROM ledger_entries WHERE organization_id=$1",[user.organization_id])]);return NextResponse.json({entries:entries.rows,customers:customers.rows,summary:summary.rows[0]});}
-export async function POST(request:Request){const user=await currentUser();if(!user)return NextResponse.json({error:'Unauthorized'},{status:401});try{const input=entrySchema.parse(await request.json());const result=await transaction(async c=>{const prior=await c.query<{response:unknown}>('SELECT response FROM idempotency_keys WHERE organization_id=$1 AND key=$2',[user.organization_id,input.idempotencyKey]);if(prior.rows[0])return prior.rows[0].response;let customerId=input.customerId||null;if(!customerId&&input.customerName){const customer=await c.query<{id:string}>('INSERT INTO customers(organization_id,name) VALUES($1,$2) ON CONFLICT(organization_id,name) DO UPDATE SET name=EXCLUDED.name RETURNING id',[user.organization_id,input.customerName]);customerId=customer.rows[0].id;}const entry=await c.query('INSERT INTO ledger_entries(organization_id,customer_id,created_by,type,amount,note,occurred_at) VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,now())) RETURNING id,type,amount,note,occurred_at',[user.organization_id,customerId,user.id,input.type,input.amount,input.note,input.occurredAt||null]);if(customerId&&(input.type==='sale'||input.type==='payment'))await c.query('UPDATE customers SET balance=balance+$1 WHERE id=$2 AND organization_id=$3',[input.type==='sale'?input.amount:-input.amount,customerId,user.organization_id]);const response={entry:entry.rows[0]};await c.query('INSERT INTO audit_logs(organization_id,actor_id,action,entity_type,entity_id,metadata) VALUES($1,$2,$3,$4,$5,$6)',[user.organization_id,user.id,'ledger.created','ledger_entry',(entry.rows[0] as {id:string}).id,JSON.stringify({type:input.type,amount:input.amount})]);await c.query('INSERT INTO idempotency_keys(organization_id,key,response) VALUES($1,$2,$3)',[user.organization_id,input.idempotencyKey,response]);return response;});return NextResponse.json(result,{status:201});}catch(error){return NextResponse.json({error:error instanceof Error?error.message:'Unable to save entry'},{status:400});}}
+import { NextResponse } from 'next/server';
+import { ObjectId } from 'mongodb';
+import { currentUser } from '@/lib/auth';
+import { client, db } from '@/lib/db';
+import { entrySchema } from '@/lib/schemas';
+
+export async function GET(request:Request){
+  const user=await currentUser(); if(!user)return NextResponse.json({error:'Unauthorized'},{status:401});
+  const database=await db(),organizationId=new ObjectId(user.organization_id),search=new URL(request.url).searchParams.get('q')?.trim()||'';
+  const filter:any={organizationId}; if(search)filter.$or=[{customerName:{$regex:search,$options:'i'}},{note:{$regex:search,$options:'i'}}];
+  const [entries,customers,totals]=await Promise.all([
+    database.collection('ledgerEntries').find(filter).sort({occurredAt:-1}).limit(100).toArray(),
+    database.collection('customers').find({organizationId}).sort({name:1}).limit(100).toArray(),
+    database.collection('ledgerEntries').aggregate([{$match:{organizationId}},{$group:{_id:null,sales:{$sum:{$cond:[{$eq:['$type','sale']},'$amount',0]}},payments:{$sum:{$cond:[{$eq:['$type','payment']},'$amount',0]}},receivables:{$sum:{$switch:{branches:[{case:{$eq:['$type','sale']},then:'$amount'},{case:{$eq:['$type','payment']},then:{$multiply:['$amount',-1]}}],default:0}}}}}]).toArray()
+  ]);
+  const summary=totals[0]||{sales:0,payments:0,receivables:0};
+  return NextResponse.json({entries:entries.map(e=>({id:String(e._id),type:e.type,amount:e.amount,note:e.note,occurred_at:e.occurredAt,customer_name:e.customerName})),customers:customers.map(c=>({id:String(c._id),name:c.name,phone:c.phone,balance:c.balance})),summary});
+}
+
+export async function POST(request:Request){
+  const user=await currentUser(); if(!user)return NextResponse.json({error:'Unauthorized'},{status:401});
+  try{
+    const input=entrySchema.parse(await request.json()),database=await db(),organizationId=new ObjectId(user.organization_id),actorId=new ObjectId(user.id),session=(await client()).startSession(); let response:any;
+    await session.withTransaction(async()=>{
+      const prior=await database.collection('idempotencyKeys').findOne({organizationId,key:input.idempotencyKey},{session}); if(prior){response=prior.response;return;}
+      let customerId=input.customerId?new ObjectId(input.customerId):null,customerName=input.customerName||null;
+      if(!customerId&&customerName){const result=await database.collection('customers').findOneAndUpdate({organizationId,name:customerName},{$setOnInsert:{organizationId,name:customerName,balance:0,createdAt:new Date()}},{upsert:true,returnDocument:'after',session});customerId=result!._id||null;}
+      if(customerId&&!customerName){const c=await database.collection('customers').findOne({_id:customerId,organizationId},{session});customerName=c?.name||null;}
+      const entry={organizationId,customerId,customerName,createdBy:actorId,type:input.type,amount:input.amount,note:input.note,occurredAt:input.occurredAt?new Date(input.occurredAt):new Date(),createdAt:new Date()};
+      const inserted=await database.collection('ledgerEntries').insertOne(entry,{session});
+      if(customerId&&(input.type==='sale'||input.type==='payment'))await database.collection('customers').updateOne({_id:customerId,organizationId},{$inc:{balance:input.type==='sale'?input.amount:-input.amount}},{session});
+      response={entry:{id:String(inserted.insertedId),type:entry.type,amount:entry.amount,note:entry.note,occurred_at:entry.occurredAt,customer_name:customerName}};
+      await database.collection('auditLogs').insertOne({organizationId,actorId,action:'ledger.created',entityType:'ledgerEntry',entityId:String(inserted.insertedId),metadata:{type:input.type,amount:input.amount},createdAt:new Date()},{session});
+      await database.collection('idempotencyKeys').insertOne({organizationId,key:input.idempotencyKey,response,createdAt:new Date()},{session});
+    }); await session.endSession(); return NextResponse.json(response,{status:201});
+  }catch(error){return NextResponse.json({error:error instanceof Error?error.message:'Unable to save entry'},{status:400});}
+}
