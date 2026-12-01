@@ -1,0 +1,6 @@
+sed: --: No such file or directory
+import { NextResponse } from 'next/server';
+import { credentialsSchema } from '@/lib/schemas';
+import { hashPassword, setSession } from '@/lib/auth';
+import { transaction } from '@/lib/db';
+export async function POST(request: Request) { try { const input=credentialsSchema.parse(await request.json()); if(!input.name||!input.businessName) return NextResponse.json({error:'Name and business name are required'},{status:400}); const user=await transaction(async c=>{const org=await c.query<{id:string}>('INSERT INTO organizations(name) VALUES($1) RETURNING id',[input.businessName]); const result=await c.query<{id:string}>('INSERT INTO users(organization_id,name,email,password_hash) VALUES($1,$2,$3,$4) RETURNING id',[org.rows[0].id,input.name,input.email.toLowerCase(),hashPassword(input.password)]); await c.query('INSERT INTO audit_logs(organization_id,actor_id,action,entity_type,entity_id) VALUES($1,$2,$3,$4,$5)',[org.rows[0].id,result.rows[0].id,'organization.created','organization',org.rows[0].id]); return result.rows[0];}); await setSession(user.id); return NextResponse.json({ok:true},{status:201}); } catch(error){const message=error instanceof Error?error.message:'Registration failed'; return NextResponse.json({error:message.includes('duplicate')?'Email already registered':message},{status:400});} }

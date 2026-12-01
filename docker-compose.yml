@@ -1,7 +1,27 @@
+sed: --: No such file or directory
 services:
-  numberlock:
-    image: nginx:alpine
-    ports:
-      - "3000:80"
-    volumes:
-      - ./:/usr/share/nginx/html:ro
+  app:
+    build: .
+    ports: ["3000:3000"]
+    environment:
+      DATABASE_URL: postgres://numberlock:numberlock@db:5432/numberlock
+      AUTH_SECRET: ${AUTH_SECRET:-development-only-change-me-32-characters}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+    depends_on:
+      db: { condition: service_healthy }
+    command: ["sh", "-c", "npm run db:migrate && npm start"]
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: numberlock
+      POSTGRES_PASSWORD: numberlock
+      POSTGRES_DB: numberlock
+    volumes: [numberlock_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U numberlock"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  numberlock_data:

@@ -1,17 +1,25 @@
+sed: --: No such file or directory
 # NumberLock
 
-NumberLock is a voice-first invoice prototype for Indian shopkeepers. It demonstrates the capture → confidence check → read-back confirmation loop without requiring API keys.
+NumberLock is a voice-operated ledger for Indian small businesses. It records sales, payments, purchases and expenses through a confirmation-first workflow and keeps organization-scoped records with an audit trail.
 
-## Run locally
+## Local development
 
-```bash
-docker compose up
-```
+1. Copy `.env.example` to `.env` and set a strong `AUTH_SECRET`. `OPENAI_API_KEY` is optional for startup but required for voice parsing.
+2. Run `docker compose up -d db`.
+3. Run `npm install && npm run db:migrate && npm run dev`.
+4. Open `http://localhost:3000` and create a workspace.
 
-Open http://localhost:3000. The hosted prototype uses the same static `index.html`.
+To run the complete containerized stack, build the app after the database has been migrated: `docker compose up --build`.
 
-## Product notes
+## Production
 
-- Supports a sample Hinglish voice flow and surfaces a low-confidence price.
-- Uses deterministic demo behavior so reviewers can start it without secrets.
-- Full version would connect speech-to-text, entity extraction and WhatsApp sharing behind explicit confirmation.
+Set `DATABASE_URL`, `AUTH_SECRET`, `OPENAI_API_KEY` and `OPENAI_MODEL` in the hosting provider. Run `npm run db:migrate` against the production database before serving traffic. Never expose the OpenAI key to client-side code.
+
+## Safety properties
+
+- HTTP-only signed sessions and scrypt password hashing.
+- Organization-scoped queries for tenant isolation.
+- Idempotency keys for financial writes.
+- Append-only audit log for ledger mutations.
+- Explicit confirmation before voice-derived entries are saved.
