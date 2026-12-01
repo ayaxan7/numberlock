@@ -1,4 +1,3 @@
-sed: --: No such file or directory
 # NumberLock
 
 NumberLock is a voice-operated ledger for Indian small businesses. It records sales, payments, purchases and expenses through a confirmation-first workflow and keeps organization-scoped records in MongoDB Atlas with an audit trail.

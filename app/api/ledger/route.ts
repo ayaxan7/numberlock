@@ -1,4 +1,3 @@
-sed: --: No such file or directory
 import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
 import { currentUser } from '@/lib/auth';

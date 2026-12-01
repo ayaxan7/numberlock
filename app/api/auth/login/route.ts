@@ -1,3 +1,2 @@
-sed: --: No such file or directory
 import { NextResponse } from 'next/server'; import { credentialsSchema } from '@/lib/schemas'; import { db } from '@/lib/db'; import { setSession,verifyPassword } from '@/lib/auth';
 export async function POST(request:Request){try{const input=credentialsSchema.pick({email:true,password:true}).parse(await request.json());const user=await (await db()).collection('users').findOne({email:input.email.toLowerCase()});if(!user||!verifyPassword(input.password,String(user.passwordHash)))return NextResponse.json({error:'Invalid email or password'},{status:401});await setSession(String(user._id));return NextResponse.json({ok:true});}catch{return NextResponse.json({error:'Invalid request'},{status:400});}}

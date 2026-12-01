@@ -1,4 +1,3 @@
-sed: --: No such file or directory
 'use client'; import { FormEvent,useEffect,useMemo,useState } from 'react';
 type User={id:string;name:string;email:string;organization_id:string;organization_name:string}; type Entry={id:string;type:string;amount:string;note:string;occurred_at:string;customer_name?:string}; type Customer={id:string;name:string;phone?:string;balance:string}; type Voice={intent:'sale'|'payment'|'purchase'|'expense'|'query';customerName:string|null;amount:number|null;note:string;confidence:number;needsConfirmation:boolean;confirmationQuestion:string};
 const money=(v:number|string)=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(Number(v));

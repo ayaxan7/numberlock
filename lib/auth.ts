@@ -1,4 +1,3 @@
-sed: --: No such file or directory
 import { cookies } from 'next/headers';
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'crypto';
 import { ObjectId } from 'mongodb';

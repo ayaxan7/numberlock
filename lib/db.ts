@@ -1,4 +1,3 @@
-sed: --: No such file or directory
 import { Db, MongoClient } from 'mongodb';
 
 const globalMongo = globalThis as unknown as { mongoClient?: Promise<MongoClient> };

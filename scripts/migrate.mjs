@@ -9,4 +9,3 @@ await Promise.all([
   db.collection('idempotencyKeys').createIndex({organizationId:1,key:1},{unique:true}),
   db.collection('auditLogs').createIndex({organizationId:1,createdAt:-1})
 ]); await client.close(); console.log('MongoDB indexes ready');
-sed: --: No such file or directory

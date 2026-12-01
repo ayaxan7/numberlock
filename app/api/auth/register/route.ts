@@ -1,4 +1,3 @@
-sed: --: No such file or directory
 import { NextResponse } from 'next/server';
 import { credentialsSchema } from '@/lib/schemas';
 import { hashPassword, setSession } from '@/lib/auth';
